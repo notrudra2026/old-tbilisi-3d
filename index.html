@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#111923">
+  <title>Old Tbilisi 3D Explorer</title>
+  <link href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height:100%; margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:#111923; color:#fff; }
+    #map { position:absolute; inset:0; }
+    .panel {
+      position:absolute; z-index:5; top:12px; left:12px; right:12px;
+      padding:14px; border:1px solid #ffffff22; border-radius:16px;
+      background:rgba(15,23,32,.93); box-shadow:0 8px 30px #0005;
+      backdrop-filter:blur(12px);
+    }
+    .heading { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    h1 { font-size:18px; line-height:1.2; margin:0; letter-spacing:.2px; }
+    .tag { font-size:10px; color:#b7d7e9; border:1px solid #426477; padding:5px 8px; border-radius:999px; white-space:nowrap; }
+    .sub { margin:6px 0 11px; font-size:11px; color:#b9c5ce; }
+    .places { display:flex; flex-wrap:wrap; gap:7px; }
+    button {
+      border:1px solid #526575; border-radius:9px; padding:9px 11px;
+      color:#f5f8fa; background:#263847; font-size:12px; font-weight:600;
+      min-height:36px; touch-action:manipulation;
+    }
+    button:active { background:#45647b; }
+    .bottom {
+      position:absolute; z-index:5; bottom:12px; left:12px; right:12px;
+      display:flex; justify-content:space-between; align-items:end; gap:8px; pointer-events:none;
+    }
+    #status, .hint {
+      background:rgba(15,23,32,.91); border:1px solid #ffffff20;
+      border-radius:10px; padding:9px 11px; font-size:10px; color:#d7e1e8;
+      box-shadow:0 4px 16px #0004;
+    }
+    .hint { text-align:right; max-width:52%; }
+    .maplibregl-ctrl-group { background:#17232d!important; }
+    .maplibregl-ctrl button { background-color:transparent!important; }
+    .maplibregl-ctrl button span { filter:invert(1); }
+    @media (max-width:420px) {
+      .panel { top:8px; left:8px; right:8px; padding:11px; }
+      h1 { font-size:16px; }
+      button { font-size:11px; padding:8px 9px; }
+      .bottom { left:8px; right:8px; bottom:8px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="map" aria-label="Interactive 3D map of Old Tbilisi"></div>
+
+  <section class="panel">
+    <div class="heading">
+      <h1>OLD TBILISI 3D EXPLORER</h1>
+      <span class="tag">PHONE PROTOTYPE</span>
+    </div>
+    <p class="sub">Real map data · 3D building blocks where mapped · terrain where elevation tiles are available</p>
+    <div class="places">
+      <button data-place="liberty">Liberty Square</button>
+      <button data-place="mother">Mother of Georgia</button>
+      <button data-place="narikala">Narikala</button>
+      <button data-place="abanotubani">Abanotubani</button>
+      <button data-place="shardeni">Shardeni</button>
+      <button data-place="rike">Rike Park</button>
+      <button id="street">Street View ↗</button>
+    </div>
+  </section>
+
+  <div class="bottom">
+    <div id="status">Loading map…</div>
+    <div class="hint">Drag to move · Two fingers to tilt/zoom<br>Use compass to reset north</div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script>
+  <script>
+    // Coordinates are approximate camera targets for the named landmarks.
+    const places = {
+      liberty:    { center:[44.8015,41.6938], zoom:16.7, pitch:62, bearing:-18 },
+      mother:     { center:[44.8047,41.6895], zoom:16.5, pitch:67, bearing:20 },
+      narikala:   { center:[44.8040,41.6885], zoom:16.2, pitch:68, bearing:-10 },
+      abanotubani:{ center:[44.8090,41.6882], zoom:16.8, pitch:64, bearing:12 },
+      shardeni:   { center:[44.8064,41.6910], zoom:17.2, pitch:62, bearing:8 },
+      rike:       { center:[44.8190,41.6920], zoom:16.3, pitch:58, bearing:-15 }
+    };
+
+    const status = document.getElementById('status');
+    const map = new maplibregl.Map({
+      container:'map',
+      style:'https://tiles.openfreemap.org/styles/liberty',
+      center:[44.805,41.692],
+      zoom:14.8,
+      pitch:58,
+      bearing:-15,
+      maxPitch:80,
+      attributionControl:true,
+      cooperativeGestures:true
+    });
+
+    map.addControl(new maplibregl.NavigationControl({visualizePitch:true}), 'bottom-right');
+    map.addControl(new maplibregl.ScaleControl({maxWidth:100,unit:'metric'}), 'bottom-left');
+
+    map.on('load', () => {
+      // Public Terrarium elevation tiles. If this source is unavailable, the map
+      // still works; only terrain relief will be absent.
+      map.addSource('terrain-dem', {
+        type:'raster-dem',
+        tiles:['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png'],
+        tileSize:256,
+        encoding:'terrarium',
+        maxzoom:15
+      });
+      map.setTerrain({source:'terrain-dem', exaggeration:1.25});
+
+      // OpenFreeMap's OSM-derived vector tiles include a building layer in
+      // supported areas. Buildings without height attributes get a modest fallback.
+      map.addSource('osm-buildings', {
+        type:'vector',
+        url:'https://tiles.openfreemap.org/planet'
+      });
+
+      const styleLayers = map.getStyle().layers || [];
+      const firstLabel = styleLayers.find(l => l.type === 'symbol' && l.layout && l.layout['text-field']);
+      map.addLayer({
+        id:'tbilisi-3d-buildings',
+        type:'fill-extrusion',
+        source:'osm-buildings',
+        'source-layer':'building',
+        minzoom:13.5,
+        paint:{
+          'fill-extrusion-color':[
+            'match',['get','building'],
+            'church','#b9a58c',
+            'cathedral','#c9b28e',
+            'yes','#b8aaa0',
+            '#b8aaa0'
+          ],
+          'fill-extrusion-height':[
+            'interpolate',['linear'],['zoom'],
+            13,0,
+            14,['coalesce',['get','render_height'],['get','height'],8]
+          ],
+          'fill-extrusion-base':['coalesce',['get','render_min_height'],['get','min_height'],0],
+          'fill-extrusion-opacity':0.94
+        }
+      }, firstLabel ? firstLabel.id : undefined);
+
+      status.textContent='Map ready · zoom in to inspect mapped buildings';
+    });
+
+    map.on('error', e => {
+      if (e && e.error) console.warn('Map service message:', e.error);
+    });
+
+    document.querySelectorAll('[data-place]').forEach(button => {
+      button.addEventListener('click', () => {
+        const p=places[button.dataset.place];
+        map.flyTo({center:p.center,zoom:p.zoom,pitch:p.pitch,bearing:p.bearing,duration:1800});
+      });
+    });
+
+    document.getElementById('street').addEventListener('click', () => {
+      const c=map.getCenter();
+      const url='https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+c.lat+','+c.lng;
+      window.open(url,'_blank','noopener');
+    });
+  </script>
+</body>
+</html>
